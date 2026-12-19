@@ -45,8 +45,3 @@ sudo bash install.sh
 
 Then do the Android-side copies and create the OctoPrint application key, as
 printed at the end of the install, and reboot.
-
-## Secrets
-
-No keys are stored in this repo. `octoprint-autoconnect` reads its key from
-`/home/pi/.octoprint/autoconnect.key`.
