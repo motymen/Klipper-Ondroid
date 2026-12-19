@@ -1,8 +1,14 @@
 # Klipper-Ondroid
 
-Klipper, Moonraker, Mainsail, OctoPrint and a USB webcam running in a Debian
-chroot on a rooted (Magisk) Samsung Galaxy S10. There is no systemd in the
-chroot, so small watcher scripts keep everything running.
+Running Klipper on an old rooted Android phone is a great way to give spare
+hardware a second life, but keeping USB serial permissions, MCU reconnects,
+OctoPrint, and a USB webcam working reliably inside a Debian chroot takes a
+lot of glue. **Klipper-Ondroid** is the collection of boot scripts, background
+watchers, and a lightweight USB webcam streamer I put together to run Klipper
+on my rooted Galaxy S10 with as little hassle as possible.
+
+There is no systemd in the chroot, so small watcher scripts keep Klipper,
+Moonraker, Mainsail, OctoPrint, and the webcam running under Magisk.
 
 The printer configuration that runs on this host (Orca 4.1, Marlin-style LCD
 menu) is in [Klipper-Marlinized-LCD](https://github.com/motymen/Klipper-Marlinized-LCD).
