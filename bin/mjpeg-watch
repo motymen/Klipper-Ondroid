@@ -1,0 +1,42 @@
+#!/bin/bash
+# Keep the USB camera stream up (mjpegd).  This kernel was built without any
+# USB video support, so mjpegd drives the webcam from userspace via libuvc and
+# serves MJPEG over HTTP on 127.0.0.1:8080 for OctoPrint.
+# Kept local to this printer.  Log: ~/printer_data/logs/mjpeg-watch.log
+LOG=/home/pi/printer_data/logs/mjpeg-watch.log
+PAT='[/]usr/local/bin/mjpegd'
+
+# Single instance.  fd 9 is closed for every child we spawn, otherwise a
+# long-lived mjpegd inherits the lock and every later keeper exits at once.
+exec 9>/tmp/mjpeg-watch.lock
+flock -n 9 || exit 0
+
+echo "$(date '+%F %T') mjpeg-watch started (pid $$)" >>"$LOG"
+
+start_cam() {
+  setsid /usr/local/bin/mjpegd >>/tmp/mjpegd.log 2>&1 </dev/null 9>&- &
+  sleep 12
+}
+
+# The camera must not be opened twice: stop any stray copy first.
+pkill -f "$PAT" 2>/dev/null
+sleep 2
+
+while true; do
+  if ! pgrep -f "$PAT" >/dev/null; then
+    echo "$(date '+%F %T') mjpegd not running - starting it" >>"$LOG"
+    start_cam
+  else
+    st=$(timeout 5 curl -s http://127.0.0.1:8080/status 2>/dev/null)
+    case "$st" in
+      *'"online":true'*) : ;;
+      *)
+        echo "$(date '+%F %T') no fresh frames - restarting mjpegd ($st)" >>"$LOG"
+        pkill -f "$PAT"
+        sleep 3
+        start_cam
+        ;;
+    esac
+  fi
+  sleep 20
+done

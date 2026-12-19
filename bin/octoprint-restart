@@ -1,0 +1,3 @@
+#!/bin/bash
+# Restart OctoPrint (used by OctoPrint's System > Restart OctoPrint menu). Detaches so it survives OctoPrint exiting.
+setsid /usr/local/bin/octoprint-restart-worker >/dev/null 2>&1 </dev/null &

@@ -1,0 +1,17 @@
+#!/bin/bash
+# Keep the printer's USB serial port usable by Klipper.
+# Android recreates the port as root-only (and sometimes renumbers it ttyACM0 -> ttyACM1)
+# when the printer PSU is cycled. Every 2 s: chmod 666 every ttyACM*, and keep
+# /dev/printer pointing at the newest ttyACM* (printer.cfg [mcu] serial uses /dev/printer).
+exec 9>/tmp/acm-perm-watch.lock
+flock -n 9 || exit 0
+while true; do
+  for d in /dev/ttyACM*; do
+    [ -e "$d" ] && [ "$(stat -c %a "$d")" != "666" ] && chmod 666 "$d"
+  done
+  newest=$(ls -t /dev/ttyACM* 2>/dev/null | head -1)
+  if [ -n "$newest" ] && [ "$(readlink /dev/printer 2>/dev/null)" != "$newest" ]; then
+    ln -sfn "$newest" /dev/printer
+  fi
+  sleep 2
+done

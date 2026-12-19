@@ -1,0 +1,2 @@
+#!/bin/bash
+/usr/local/bin/klipper-stop; sleep 3; /usr/local/bin/klipper-start

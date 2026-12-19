@@ -1,0 +1,13 @@
+#!/bin/bash
+# Start OctoPrint in the background.
+# When already running as pi, su would ask for a password and die with no
+# terminal - which is exactly how OctoPrint was lost on 2026-10-29 at 01:15.
+LOG=/home/pi/printer_data/logs/octoprint.stdout
+if [ "$(id -un)" = "pi" ]; then
+  cd /home/pi || exit 1
+  setsid nohup /home/pi/oprint/bin/octoprint serve --host 0.0.0.0 --port 5000 \
+    >>"$LOG" 2>&1 </dev/null &
+else
+  setsid su -s /bin/bash pi -c "cd /home/pi; exec nohup /home/pi/oprint/bin/octoprint serve --host 0.0.0.0 --port 5000 >>$LOG 2>&1 </dev/null" &
+fi
+exit 0

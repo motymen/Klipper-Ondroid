@@ -1,0 +1,47 @@
+#!/bin/bash
+# Set the host name to klipp01 at boot (Android resets it to localhost)
+echo klipp01 > /proc/sys/kernel/hostname 2>/dev/null
+# Start Klipper, Moonraker, nginx inside the chroot (no systemd). Run as root in chroot.
+chmod 666 /dev/ttyACM* 2>/dev/null
+H=/home/pi; PD=$H/printer_data
+mkdir -p $PD/logs $PD/comms /run /var/log/nginx /var/lib/nginx
+chown pi:pi $PD/logs $PD/comms
+if ! pgrep -f 'klippy/klippy.py' >/dev/null; then
+  rm -f $PD/comms/klippy.sock $PD/comms/klippy.serial
+  su -s /bin/bash pi -c "cd $H; nohup $H/klippy-env/bin/python $H/klipper/klippy/klippy.py $PD/config/printer.cfg -I $PD/comms/klippy.serial -l $PD/logs/klippy.log -a $PD/comms/klippy.sock >/dev/null 2>&1 &"
+  echo klipper started
+fi
+if ! pgrep -f 'moonraker/moonraker.py' >/dev/null; then
+  su -s /bin/bash pi -c "cd $H; nohup $H/moonraker-env/bin/python $H/moonraker/moonraker/moonraker.py -d $PD >/dev/null 2>$PD/logs/moonraker.stderr &"
+  echo moonraker started
+fi
+if ! pgrep -x nginx >/dev/null; then
+  rm -f /run/nginx.pid
+  nginx && echo nginx started
+fi
+if ! pgrep -x sshd >/dev/null; then
+  mkdir -p /run/sshd; /usr/sbin/sshd && echo sshd started
+fi
+if ! pgrep -f "oprint/bin/octoprint" >/dev/null; then
+  /usr/local/bin/octoprint-start
+  echo octoprint started
+fi
+(sleep 60; /usr/local/bin/android cmd wifi force-low-latency-mode enabled) >/dev/null 2>&1 &
+(setsid /usr/local/bin/acm-perm-watch >/dev/null 2>&1 &)
+# Keep OctoPrint reconnecting to Klipper after any serial drop
+if ! pgrep -f "[o]ctoprint-autoconnect" >/dev/null; then
+  setsid /usr/local/bin/octoprint-autoconnect >/dev/null 2>&1 </dev/null &
+  echo octoprint-autoconnect started
+fi
+# Printer supervisor: reconnects a lost MCU and shows the notice on the LCD
+if ! pgrep -f '[p]rinter-watch' >/dev/null; then
+  setsid su -s /bin/bash pi -c 'exec /usr/local/bin/printer-watch' >/dev/null 2>&1 </dev/null &
+fi
+# Keep OctoPrint up (its own restart path once killed it for good)
+if ! pgrep -f '[o]ctoprint-watch' >/dev/null; then
+  setsid /usr/local/bin/octoprint-watch >/dev/null 2>&1 </dev/null &
+fi
+# USB camera stream for OctoPrint (this kernel has no UVC, mjpegd drives it)
+if ! pgrep -f '[m]jpeg-watch' >/dev/null; then
+  setsid /usr/local/bin/mjpeg-watch >/dev/null 2>&1 </dev/null 9>&- &
+fi

@@ -1,0 +1,55 @@
+--- a/src/stream.c
++++ b/src/stream.c
+@@ -641,6 +641,14 @@
+   uvc_query_stream_ctrl( devh, ctrl, 1, UVC_SET_CUR );
+   uvc_query_stream_ctrl( devh, ctrl, 1, UVC_GET_CUR );
+ 
++  fprintf(stderr, "PROBE req: fmt=%d frame=%d interval=%u maxframe=%u maxpayload=%u\n",
++          required_ctrl.bFormatIndex, required_ctrl.bFrameIndex,
++          required_ctrl.dwFrameInterval, required_ctrl.dwMaxVideoFrameSize,
++          required_ctrl.dwMaxPayloadTransferSize);
++  fprintf(stderr, "PROBE got: fmt=%d frame=%d interval=%u maxframe=%u maxpayload=%u\n",
++          ctrl->bFormatIndex, ctrl->bFrameIndex,
++          ctrl->dwFrameInterval, ctrl->dwMaxVideoFrameSize,
++          ctrl->dwMaxPayloadTransferSize);
+   if(!_uvc_stream_params_negotiated(&required_ctrl, ctrl)) {
+     UVC_DEBUG("Unable to negotiate streaming format");
+     return UVC_ERROR_INVALID_MODE;
+@@ -1239,10 +1247,34 @@
+       }
+     }
+ 
+-    /* If we searched through all the altsettings and found nothing usable */
++    /* If we searched through all the altsettings and found nothing usable,
++     * some devices report a nonsense dwMaxPayloadTransferSize larger than any
++     * altsetting's packet. Fall back to the largest altsetting instead. */
+     if (alt_idx == interface->num_altsetting) {
+-      ret = UVC_ERROR_INVALID_MODE;
+-      goto fail;
++      size_t best = 0;
++      int best_idx = -1;
++      for (alt_idx = 0; alt_idx < interface->num_altsetting; alt_idx++) {
++        altsetting = interface->altsetting + alt_idx;
++        for (ep_idx = 0; ep_idx < altsetting->bNumEndpoints; ep_idx++) {
++          endpoint = altsetting->endpoint + ep_idx;
++          if (endpoint->bEndpointAddress == format_desc->parent->bEndpointAddress) {
++            size_t b = endpoint->wMaxPacketSize;
++            b = (b & 0x07ff) * (((b >> 11) & 3) + 1);
++            if ((long)b > (long)best) { best = b; best_idx = alt_idx; }
++          }
++        }
++      }
++      if (best_idx < 0) { ret = UVC_ERROR_INVALID_MODE; goto fail; }
++      alt_idx = best_idx;
++      altsetting = interface->altsetting + alt_idx;
++      endpoint_bytes_per_packet = best;
++      config_bytes_per_packet = best;
++      packets_per_transfer = (ctrl->dwMaxVideoFrameSize + best - 1) / best;
++      if (packets_per_transfer > LIBUVC_PACKETS_PER_TRANSFER_MAX)
++        packets_per_transfer = LIBUVC_PACKETS_PER_TRANSFER_MAX;
++      total_transfer_size = packets_per_transfer * best;
++      fprintf(stderr, "FALLBACK: altsetting %d, ep bytes/pkt=%zu, pkts/transfer=%zu, total=%zu\n",
++              alt_idx, best, packets_per_transfer, total_transfer_size);
+     }
+ 
+     /* Select the altsetting */

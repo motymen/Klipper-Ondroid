@@ -1,0 +1,5 @@
+#!/bin/bash
+# OctoPrint System menu "Restart all printer services": restart Klipper, Moonraker and
+# nginx (klipper-restart), then OctoPrint, so everything reconnects. Detached so it
+# survives OctoPrint being restarted.
+setsid bash -c 'sleep 2; sudo timeout 60 /usr/local/bin/klipper-restart >/tmp/printer-services-restart.log 2>&1; sleep 5; /usr/local/bin/octoprint-restart' >/dev/null 2>&1 </dev/null &

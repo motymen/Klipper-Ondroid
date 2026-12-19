@@ -1,0 +1,20 @@
+#!/bin/bash
+# Keep OctoPrint up: if the server process is gone, start it again.
+# Local to this printer.  Log: ~/printer_data/logs/octoprint-watch.log
+LOG=/home/pi/printer_data/logs/octoprint-watch.log
+PAT='oprint/bin/[o]ctoprint serve'
+exec 9>/tmp/octoprint-watch.lock
+flock -n 9 || exit 0
+echo "$(date '+%F %T') octoprint-watch started (pid $$)" >>"$LOG"
+while true; do
+  if [ -e /tmp/octoprint-restarting ]; then
+    sleep 5
+    continue
+  fi
+  if ! pgrep -f "$PAT" >/dev/null; then
+    echo "$(date '+%F %T') OctoPrint not running - starting it" >>"$LOG"
+    /usr/local/bin/octoprint-start
+    sleep 25
+  fi
+  sleep 15
+done

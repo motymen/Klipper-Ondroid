@@ -1,0 +1,51 @@
+#!/bin/bash
+# Keep OctoPrint connected to Klipper.
+#
+# OctoPrint's own "autoconnect" only runs at startup: after any serial drop
+# (Klipper restart, STOP-button firmware restart, PSU cycle) it stays in
+# "Closed" and has to be reconnected by hand.  This watcher reconnects it
+# once Klipper reports ready again.
+#
+# Klipper state          OctoPrint          action
+# ready                  Closed/Error       connect
+# ready                  anything else      nothing
+# shutdown/error/startup anything           nothing (don't fight a halted mcu)
+LOG=/home/pi/printer_data/logs/octoprint-autoconnect.log
+KEYFILE=/home/pi/.octoprint/autoconnect.key
+PY=/home/pi/oprint/bin/python
+PORT=/home/pi/printer_data/comms/klippy.serial
+BAUD=250000
+say() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+
+api_key() { cat "$KEYFILE" 2>/dev/null; }
+klippy_state() {
+  curl -s -m 5 localhost:7125/printer/info \
+    | $PY -c 'import sys,json;print(json.load(sys.stdin)["result"]["state"])' 2>/dev/null
+}
+op_state() {
+  curl -s -m 5 -H "X-Api-Key: $KEY" localhost:5000/api/connection \
+    | $PY -c 'import sys,json;print(json.load(sys.stdin)["current"]["state"])' 2>/dev/null
+}
+
+KEY=$(api_key)
+[ -n "${KEY:-}" ] || { say "no application key found in $KEYFILE - exiting"; exit 1; }
+say "started (pid $$)"
+while :; do
+  sleep 5
+  ks=$(klippy_state)
+  if [ "$ks" != "ready" ]; then
+    continue
+  fi
+  os_=$(op_state)
+  case "${os_:-}" in
+    Closed|Offline|Error|"")
+      # OctoPrint isn't listening on the socket - (re)connect it
+      code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 \
+        -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' \
+        -d "{\"command\":\"connect\",\"port\":\"$PORT\",\"baudrate\":$BAUD}" \
+        localhost:5000/api/connection)
+      say "klipper ready, octoprint ${os_:-unknown} -> connect (http $code)"
+      sleep 15
+      ;;
+  esac
+done

@@ -1,0 +1,3 @@
+#!/bin/bash
+# Run a command as full root in Android's own environment, from the Debian chroot.
+exec sudo /usr/bin/env -i PATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin ANDROID_ROOT=/system ANDROID_DATA=/data /usr/bin/nsenter -t 1 -m -u -i -n -p -- /system/bin/sh -c "$*"

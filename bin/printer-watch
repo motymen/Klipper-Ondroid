@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+# Printer supervisor for the Orca 4.1 (Klipper on the S10, no systemd).
+#
+# Two jobs:
+#   1. If Moonraker stops answering, run klipper-start, which brings back
+#      whichever of klippy / moonraker / nginx / octoprint is missing.
+#   2. Watch the link to the board.  A lost connection leaves Klipper in one of
+#      two states: it retries by itself ("startup", eg. after the PSU is
+#      switched off and on), or it gives up and waits for a command
+#      ("shutdown").  In the second case this sends FIRMWARE_RESTART by itself.
+#      Either way, once Klipper is ready again a notice goes on the LCD
+#      status line (M117).
+#
+# Only link failures are auto-restarted.  Heater, thermistor and TMC shutdowns
+# are deliberately left alone: restarting into a faulty heater could drive it,
+# and the reason has to stay on the screen for a human to read.
+#
+# Kept local to this printer.  Log: ~/printer_data/logs/printer-watch.log
+import fcntl
+import glob
+import json
+import os
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+
+MOON = "http://127.0.0.1:7125"
+LOG = "/home/pi/printer_data/logs/printer-watch.log"
+LOCK = "/tmp/printer-watch.lock"
+
+POLL = 5.0
+STABLE = 5.0            # seconds the serial device must stay present
+RETRY_AFTER = 45.0      # gap between attempts at the same fault
+MAX_TRIES = 6
+MOON_FAILS_BEFORE_FIX = 3
+
+ALERT = 'M117 MCU reconnected'
+
+# Shutdown reasons that mean "the link to the board broke".  Nothing about a
+# heater, a thermistor or a stepper driver belongs here.
+LINK_FAULTS = (
+    "Lost communication with MCU",
+    "spontaneous restart",
+    "Unable to open serial port",
+    "Error opening serial port",
+    "mcu 'mcu' shutdown",
+)
+
+
+def log(msg):
+    line = time.strftime("%Y-%m-%d %H:%M:%S ", time.localtime()) + msg
+    try:
+        with open(LOG, "a") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def get(path):
+    with urllib.request.urlopen(MOON + path, timeout=8) as r:
+        return json.loads(r.read().decode())
+
+
+def post(script):
+    data = urllib.parse.urlencode({"script": script}).encode()
+    req = urllib.request.Request(MOON + "/printer/gcode/script", data=data,
+                                 method="POST")
+    with urllib.request.urlopen(req, timeout=25) as r:
+        return r.status
+
+
+def link_present():
+    if glob.glob("/dev/ttyACM*"):
+        return True
+    return (os.path.exists("/dev/printer")
+            and os.path.exists(os.path.realpath("/dev/printer")))
+
+
+def run_klipper_start():
+    try:
+        subprocess.call(["sudo", "-n", "/usr/local/bin/klipper-start"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        log("klipper-start failed: %s" % (e,))
+
+
+def main():
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        # Another copy is already supervising; that one will do the work.
+        return
+    log("printer-watch started (pid %d)" % os.getpid())
+    link_since = None
+    tries = 0
+    last_try = 0.0
+    # If the board is not there when this starts, an outage is already in
+    # progress: the notice is owed as soon as it comes back.
+    fault_seen = not link_present()
+    ready_seen = False
+    moon_fails = 0
+    while True:
+        try:
+            info = get("/printer/info").get("result", {})
+            moon_fails = 0
+        except Exception as e:
+            moon_fails += 1
+            log("moonraker not answering (%d): %s" % (moon_fails, e))
+            if moon_fails >= MOON_FAILS_BEFORE_FIX:
+                log("bringing back whatever is down via klipper-start")
+                run_klipper_start()
+                moon_fails = 0
+                time.sleep(20)
+            time.sleep(POLL)
+            continue
+
+        state = info.get("state", "") or ""
+        msg = info.get("state_message", "") or ""
+        now = time.time()
+
+        if link_present():
+            if link_since is None:
+                link_since = now
+        else:
+            if link_since is not None:
+                log("link to the board disappeared")
+                if ready_seen:
+                    # The board went away under a working printer, so a
+                    # notice is owed once it is back.
+                    fault_seen = True
+            link_since = None
+
+        link_fault = any(f in msg for f in LINK_FAULTS)
+        if link_fault and state != "ready":
+            if not fault_seen:
+                log("link fault (%s): %s"
+                    % (state, msg.split("\n")[0].strip()))
+            fault_seen = True
+
+        if state in ("shutdown", "error") and link_fault:
+            # Klipper has given up and is waiting for a command.
+            if link_since is not None and now - link_since >= STABLE:
+                if tries < MAX_TRIES:
+                    if now - last_try >= RETRY_AFTER:
+                        last_try = now
+                        tries += 1
+                        log("klipper %s - FIRMWARE_RESTART attempt %d/%d"
+                            % (state, tries, MAX_TRIES))
+                        try:
+                            post("FIRMWARE_RESTART")
+                        except Exception as e:
+                            log("FIRMWARE_RESTART failed: %s" % (e,))
+                else:
+                    log("giving up after %d attempts - the board needs a look"
+                        % (MAX_TRIES,))
+                    tries = MAX_TRIES + 1
+        elif state == "ready":
+            ready_seen = True
+            if fault_seen:
+                try:
+                    post(ALERT)
+                    log("klipper ready - notice shown on the LCD")
+                except Exception as e:
+                    log("could not show the hold notice: %s" % (e,))
+                fault_seen = False
+            tries = 0
+        time.sleep(POLL)
+
+
+if __name__ == "__main__":
+    main()

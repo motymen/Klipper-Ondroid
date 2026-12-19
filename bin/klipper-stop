@@ -1,0 +1,3 @@
+#!/bin/bash
+pkill -f 'klippy/klippy.py'; pkill -f 'moonraker/moonraker.py'; nginx -s quit 2>/dev/null; pkill -x nginx
+echo stopped

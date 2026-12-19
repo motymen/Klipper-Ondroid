@@ -1,0 +1,25 @@
+#!/bin/bash
+# Worker for octoprint-restart: stop OctoPrint, then start a fresh one.
+# The pause file keeps octoprint-watch from starting a second copy mid-restart.
+LOG=/home/pi/printer_data/logs/octoprint-watch.log
+say() { echo "$(date '+%F %T') restart-worker: $*" >>"$LOG"; }
+touch /tmp/octoprint-restarting
+trap 'rm -f /tmp/octoprint-restarting' EXIT
+PAT='oprint/bin/[o]ctoprint serve'
+say "restart requested"
+sleep 2
+pkill -f "$PAT" 2>/dev/null || sudo -n pkill -f "$PAT" 2>/dev/null
+for i in $(seq 1 15); do pgrep -f "$PAT" >/dev/null || break; sleep 1; done
+if pgrep -f "$PAT" >/dev/null; then
+  say "force killing"
+  pkill -9 -f "$PAT" 2>/dev/null || sudo -n pkill -9 -f "$PAT" 2>/dev/null
+  sleep 1
+fi
+say "starting OctoPrint"
+/usr/local/bin/octoprint-start
+sleep 5
+if pgrep -f "$PAT" >/dev/null; then
+  say "OctoPrint is back"
+else
+  say "ERROR: OctoPrint did not come back"
+fi
